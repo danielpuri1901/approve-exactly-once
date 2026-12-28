@@ -10,6 +10,7 @@ defmodule ClaimTest do
 
   setup do
     Experiment.create_tables(true)
+    :ok
   end
 
   defp run(cluster, design, nodes, kill) do
