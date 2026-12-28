@@ -1,5 +1,7 @@
 # approve-exactly-once
 
+Work in progress, no results yet.
+
 One human approval arrives.
 16 workers all try to act on it.
 How many times does the action happen?
@@ -16,6 +18,7 @@ It does not change afterwards.
 - Baseline: read then act.
 - Failure: any approval that fires twice in a claim row.
 - Setup: seed 20261228, action window 5 ms, two approvals in flight. The seed kills the performer before the effect for about 10% of approvals and after the effect for about 10%.
+- Second kill mode, added before the first full run: random time. A separate process kills the performer of the same approvals after a delay from the seed. The delay is between 0 and the measured usual time of one performance (action window plus writes). This mode runs for read then act, one process on one node, and the claim on one node and split.
 
 Small smoke runs with 200 approvals run in the tests before the full run.
 

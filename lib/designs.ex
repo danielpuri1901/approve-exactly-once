@@ -35,10 +35,10 @@ defmodule Designs do
     caller = self()
     ref = make_ref()
 
-    for _ <- 1..count do
+    for worker <- 1..count do
       task = fn ->
         work(cell.design, cell, approval)
-        send(caller, ref)
+        send(caller, {ref, worker})
       end
 
       # :transient means: restart after a crash or a kill, not after a normal end.
@@ -50,9 +50,10 @@ defmodule Designs do
         })
     end
 
-    for _ <- 1..count do
+    # Wait for each worker by number. A restarted worker can report twice.
+    for worker <- 1..count do
       receive do
-        ^ref -> :ok
+        {^ref, ^worker} -> :ok
       after
         60_000 -> raise "a worker did not finish: #{cell.run} approval #{approval}"
       end
@@ -107,10 +108,11 @@ defmodule Designs do
   No design reads the ledger, and the ledger has no uniqueness constraint.
   """
   def act(cell, approval) do
+    if cell.kill == :random, do: start_killer(cell, approval)
     Process.sleep(cell.ms)
-    kill_if_scheduled(cell, approval, :before)
+    kill_if_scripted(cell, approval, :before)
     query!("INSERT INTO effects VALUES ($1, $2)", [cell.run, approval])
-    kill_if_scheduled(cell, approval, :after)
+    kill_if_scripted(cell, approval, :after)
   end
 
   @doc "Where the seed kills the performer of this approval: :before, :after or nil."
@@ -122,18 +124,49 @@ defmodule Designs do
     end
   end
 
-  # One kill for each scheduled approval, also across nodes. The `kills` table
-  # belongs to the harness. No design reads it.
-  defp kill_if_scheduled(%{kill: true} = cell, approval, point) do
-    if kill_point(cell.seed, approval) == point do
-      first = "INSERT INTO kills VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING 1"
+  # Both kill modes hit the same approvals, once each, also across nodes.
+  # The `kills` table belongs to the harness. No design reads it.
+  defp first_kill?(cell, approval, point) do
+    sql = "INSERT INTO kills (run, approval, point) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING"
+    query!(sql, [cell.run, approval, Atom.to_string(point)]).num_rows == 1
+  end
 
-      if query!(first, [cell.run, approval, Atom.to_string(point)]).num_rows == 1,
-        do: Process.exit(self(), :kill)
+  # Scripted mode: the performer kills itself at a fixed point.
+  defp kill_if_scripted(%{kill: :scripted} = cell, approval, point) do
+    if kill_point(cell.seed, approval) == point and first_kill?(cell, approval, point) do
+      query!("UPDATE kills SET hit = true WHERE run = $1 AND approval = $2", [cell.run, approval])
+      Process.exit(self(), :kill)
     end
   end
 
-  defp kill_if_scheduled(_cell, _approval, _point), do: :ok
+  defp kill_if_scripted(_cell, _approval, _point), do: :ok
+
+  # Random mode: another process kills the performer after a delay from the seed.
+  # The kill can land in the sleep, in the ledger write or in the done mark.
+  defp start_killer(cell, approval) do
+    if kill_point(cell.seed, approval) && first_kill?(cell, approval, :random) do
+      performer = self()
+      delay = :erlang.phash2({cell.seed, approval, :delay}, cell.kill_delay_max_us)
+
+      spawn(fn ->
+        monitor = Process.monitor(performer)
+        spin_until(System.monotonic_time(:microsecond) + delay)
+        Process.exit(performer, :kill)
+
+        receive do
+          # :killed means the signal reached a live performer.
+          {:DOWN, ^monitor, _, _, reason} ->
+            sql = "UPDATE kills SET hit = $3 WHERE run = $1 AND approval = $2"
+            query!(sql, [cell.run, approval, reason == :killed])
+        end
+      end)
+    end
+  end
+
+  # Process.sleep/1 counts in milliseconds. This delay needs microseconds.
+  defp spin_until(deadline) do
+    if System.monotonic_time(:microsecond) < deadline, do: spin_until(deadline)
+  end
 
   @doc "Stops this node's server for an approval. Returns true if the node had one."
   def stop_server(cell, approval) do

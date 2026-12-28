@@ -34,9 +34,14 @@ jobs:
           mix test
           mix run --no-start render_readme_table.exs --check
       - if: github.event_name == 'workflow_dispatch'
-        run: mix run run_experiment.exs
+        run: |
+          mix run run_experiment.exs
+          mix run --no-start render_readme_table.exs
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.event_name == 'workflow_dispatch' && 'results' || 'mix-lock' }}
-          path: ${{ github.event_name == 'workflow_dispatch' && 'results/experiment.json' || 'mix.lock' }}
+          path: |
+            mix.lock
+            results/experiment.json
+            README.md

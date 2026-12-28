@@ -33,16 +33,25 @@ render = fn
       "unknown, lost"
     ]
 
-    main_head = ["design", "kill"] ++ head ++ ["kills before / after effect", "seconds"]
+    main_head =
+      ["design", "kills"] ++
+        head ++ ["kills that hit / tried", "before / after effect", "seconds"]
 
     main =
       for r <- table do
-        kills = "#{r["kills_before_effect"]} / #{r["kills_after_effect"]}"
-        kill = if r["kill"], do: "yes", else: "no"
+        hit = "#{r["kills_hit"]} / #{r["kills_tried"]}"
+
+        points =
+          case r["kills_before_effect"] do
+            "not recorded" -> "not recorded"
+            before -> "#{before} / #{r["kills_after_effect"]}"
+          end
+
+        kill = %{"none" => "none", "scripted" => "scripted", "random" => "random time"}[r["kill"]]
 
         row.(
           [labels[{r["design"], r["nodes"]}], kill] ++
-            counts.(r) ++ [kills, round(r["seconds"])]
+            counts.(r) ++ [hit, points, round(r["seconds"])]
         )
       end
 

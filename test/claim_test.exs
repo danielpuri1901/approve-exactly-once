@@ -20,6 +20,7 @@ defmodule ClaimTest do
       kill: kill,
       seed: 20_261_228,
       ms: 5,
+      kill_delay_max_us: Experiment.usual_action_us(5),
       approvals: @approvals
     })
   end
@@ -28,7 +29,7 @@ defmodule ClaimTest do
     do: Enum.count(1..@approvals, &(Designs.kill_point(20_261_228, &1) == point))
 
   test "claim with kills never fires twice, and shows what it does not know", %{cluster: c} do
-    result = run(c, :claim, :one, true)
+    result = run(c, :claim, :one, :scripted)
 
     assert Experiment.claim_holds?(result)
     assert result.kills_before_effect == scheduled(:before)
@@ -39,31 +40,42 @@ defmodule ClaimTest do
     assert result.unknown_lost == scheduled(:before)
   end
 
+  test "claim with random-time kills never fires twice", %{cluster: c} do
+    result = run(c, :claim, :one, :random)
+
+    assert Experiment.claim_holds?(result)
+    assert result.kills_tried == scheduled(:before) + scheduled(:after)
+    assert result.kills_hit > 0
+    # Every lost approval is visible as a claim without a done mark.
+    assert result.lost == result.unknown_lost
+    assert result.fired_once + result.lost == @approvals
+  end
+
   test "planted bug: without the uniqueness constraint the same check fails", %{cluster: c} do
     Experiment.create_tables(false)
-    result = run(c, :claim, :one, false)
+    result = run(c, :claim, :one, :none)
 
     refute Experiment.claim_holds?(result)
     assert result.fired_twice == @approvals
   end
 
   test "one process per approval fires again when killed after the effect", %{cluster: c} do
-    result = run(c, :process, :one, true)
+    result = run(c, :process, :one, :scripted)
 
     assert result.lost == 0
     assert result.fired_twice == scheduled(:after)
   end
 
   test "split nodes: each has its own :global process, the claim still holds", %{cluster: c} do
-    process = run(c, :process, :split, false)
+    process = run(c, :process, :split, :none)
     assert process.approvals_with_a_server_on_each_node == @approvals
     assert process.fired_twice == @approvals
 
-    claim = run(c, :claim, :split, false)
+    claim = run(c, :claim, :split, :none)
     assert Experiment.claim_holds?(claim)
     assert claim.nodes_seen_by_first_at_end == []
 
-    connected = run(c, :process, :connected, false)
+    connected = run(c, :process, :connected, :none)
     assert connected.approvals_with_a_server_on_each_node == 0
     assert connected.fired_once == @approvals
   end

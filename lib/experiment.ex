@@ -38,13 +38,15 @@ defmodule Experiment do
           "CREATE TABLE done (run text, approval int, PRIMARY KEY (run, approval))",
           "CREATE TABLE claims (run text, approval int, done boolean DEFAULT false#{key})",
           "CREATE INDEX ON claims (run, approval)",
-          "CREATE TABLE kills (run text, approval int, point text, PRIMARY KEY (run, approval))"
+          "CREATE TABLE kills (run text, approval int, point text, hit boolean, " <>
+            "PRIMARY KEY (run, approval))"
         ],
         do: Designs.query!(sql)
   end
 
   @doc """
-  `cell` has :run, :design, :nodes (:one, :connected or :split), :kill, :seed, :ms and :approvals.
+  `cell` has :run, :design, :nodes (:one, :connected or :split), :kill (:none, :scripted or :random),
+  :seed, :ms and :approvals. Random kills also need :kill_delay_max_us.
   Every approval goes to 16 workers: 16 on one node, or 8 on each of two nodes.
   """
   def run(cluster, cell) do
@@ -61,6 +63,7 @@ defmodule Experiment do
       |> Enum.count(fn {:ok, both} -> both end)
 
     seconds = (System.monotonic_time(:millisecond) - started) / 1000
+    wait_for_killers(cell)
 
     cell
     |> count()
@@ -119,6 +122,40 @@ defmodule Experiment do
     }
   end
 
+  @doc """
+  The usual time of one performance in microseconds: the action window plus the
+  ledger write and the done mark. Median of 200. Random kill delays fall below it.
+  """
+  def usual_action_us(ms) do
+    times =
+      for i <- 1..200 do
+        {us, _} =
+          :timer.tc(fn ->
+            Process.sleep(ms)
+            Designs.query!("INSERT INTO effects VALUES ('timing', $1)", [i])
+            Designs.query!("INSERT INTO done VALUES ('timing', $1) ON CONFLICT DO NOTHING", [i])
+          end)
+
+        us
+      end
+
+    times |> Enum.sort() |> Enum.at(100)
+  end
+
+  # A killer can report a moment after the last worker finished.
+  defp wait_for_killers(cell, tries \\ 500) do
+    open = "SELECT count(*) FROM kills WHERE run = $1 AND hit IS NULL"
+
+    case Designs.query!(open, [cell.run]).rows do
+      [[0]] ->
+        :ok
+
+      _ when tries > 0 ->
+        Process.sleep(10)
+        wait_for_killers(cell, tries - 1)
+    end
+  end
+
   @doc "Counts the effect ledger, the kills, and for claims the records without a done mark."
   def count(cell) do
     ledger = """
@@ -132,9 +169,17 @@ defmodule Experiment do
 
     [[once, twice, lost, max, total]] = Designs.query!(ledger, [cell.run, cell.approvals]).rows
 
-    kills = "SELECT count(*) FROM kills WHERE run = $1 AND point = $2"
-    [[before]] = Designs.query!(kills, [cell.run, "before"]).rows
-    [[later]] = Designs.query!(kills, [cell.run, "after"]).rows
+    kills = """
+    SELECT count(*), count(*) FILTER (WHERE hit),
+           count(*) FILTER (WHERE point = 'before'), count(*) FILTER (WHERE point = 'after')
+    FROM kills WHERE run = $1
+    """
+
+    [[tried, hit, before, later]] = Designs.query!(kills, [cell.run]).rows
+
+    # A random kill has no known point, so before and after are not recorded.
+    {before, later} =
+      if cell.kill == :random, do: {"not recorded", "not recorded"}, else: {before, later}
 
     Map.merge(unknown(cell), %{
       actions_per_approval: total / cell.approvals,
@@ -142,6 +187,8 @@ defmodule Experiment do
       fired_twice: twice,
       max_fired: max,
       lost: lost,
+      kills_tried: tried,
+      kills_hit: hit,
       kills_before_effect: before,
       kills_after_effect: later
     })

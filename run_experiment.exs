@@ -11,17 +11,26 @@ designs = [
   {:claim, :split}
 ]
 
+kill_delay_max_us = Experiment.usual_action_us(5)
+
 cell = fn design, nodes, kill, ms, approvals ->
-  run = "#{design}-#{nodes}-#{if kill, do: "kill", else: "no_kill"}-#{ms}ms"
+  run = "#{design}-#{nodes}-#{kill}-#{ms}ms"
   spec = %{run: run, design: design, nodes: nodes, kill: kill, seed: seed, ms: ms}
-  spec = Map.put(spec, :approvals, approvals)
+  spec = Map.merge(spec, %{approvals: approvals, kill_delay_max_us: kill_delay_max_us})
   result = Map.merge(spec, Experiment.run(cluster, spec))
   IO.puts(JSON.encode!(result))
   result
 end
 
-table = for {design, nodes} <- designs, kill <- [false, true], do: cell.(design, nodes, kill, 5, 10_000)
-windows = for ms <- [0, 1, 5, 20], do: cell.(:read_then_act, :one, false, ms, 1_000)
+# The rows that also get random-time kills.
+random = [{:read_then_act, :one}, {:process, :one}, {:claim, :one}, {:claim, :split}]
+
+table =
+  for {design, nodes} <- designs,
+      kill <- [:none, :scripted] ++ if({design, nodes} in random, do: [:random], else: []),
+      do: cell.(design, nodes, kill, 5, 10_000)
+
+windows = for ms <- [0, 1, 5, 20], do: cell.(:read_then_act, :one, :none, ms, 1_000)
 
 [[postgres]] = Designs.query!("SHOW server_version").rows
 otp = File.read!(Path.join([:code.root_dir(), "releases", System.otp_release(), "OTP_VERSION"]))
@@ -32,6 +41,7 @@ meta = %{
     "#{System.get_env("GITHUB_SERVER_URL")}/#{System.get_env("GITHUB_REPOSITORY")}/actions/runs/#{System.get_env("GITHUB_RUN_ID")}",
   seed: seed,
   workers_per_approval: 16,
+  kill_delay_max_us: kill_delay_max_us,
   elixir: System.version(),
   otp: String.trim(otp),
   postgres: postgres,
