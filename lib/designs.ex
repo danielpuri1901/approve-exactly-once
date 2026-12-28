@@ -86,10 +86,10 @@ defmodule Designs do
 
   # One process per approval. The worker asks it to act.
   defp work(:process, cell, approval) do
-    {:ok, _} = DynamicSupervisor.start_child(:servers, {ApprovalServer, {cell, approval}})
-    |> case do
-      {:ok, pid} -> {:ok, pid}
-      :ignore -> {:ok, :already_running}
+    case DynamicSupervisor.start_child(:servers, {ApprovalServer, {cell, approval}}) do
+      {:ok, _pid} -> :ok
+      # Another worker or another node already runs it.
+      :ignore -> :ok
     end
 
     try do
