@@ -14,6 +14,9 @@ The missing actions are lost.
 A claim is at-most-once: when the claim holder dies before the action, no other worker may take it.
 Without kills the claim reached exactly 1.00.
 
+One supervised process on one node makes the opposite trade.
+It lost nothing, but it fired twice for 133 approvals with random-time kills and for 1,032 with scripted kills.
+
 Read then act fired 16.00 times for each approval.
 One `:global` process fired once while the nodes were connected, and twice for every approval while they were split.
 
