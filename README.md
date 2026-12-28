@@ -53,9 +53,12 @@ You need Elixir 1.20, OTP 29 and Postgres 16 on `localhost` with user and passwo
 export ERL_AFLAGS="-kernel dist_auto_connect never"
 mix deps.get
 mix test
-mix run run_experiment.exs
-mix run --no-start render_readme_table.exs
+for cell in $(seq 0 19); do mix run run_experiment.exs $cell; done
+elixir merge_results.exs
+elixir render_readme_table.exs
 ```
+
+In CI each of the 20 cells runs on its own runner.
 
 The flag matters.
 Without it, the first message to a disconnected node connects it again, and the split is gone.

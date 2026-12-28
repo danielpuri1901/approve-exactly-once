@@ -7,41 +7,91 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
+env:
+  # Without this a message to a disconnected node would reconnect it.
+  ERL_AFLAGS: "-kernel dist_auto_connect never"
 jobs:
-  run:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'full experiment' || 'test' }}
+  format:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 45 || 10 }}
-    env:
-      # Without this a message to a disconnected node would reconnect it.
-      ERL_AFLAGS: "-kernel dist_auto_connect never"
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
+        with: &beam
           otp-version: "29.2.1"
           elixir-version: "1.20.5"
           version-type: strict
-      - name: Start the runner's Postgres 16
+      - run: mix deps.get
+      - run: mix format --check-formatted
+  readme:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with: *beam
+      - name: README table matches the result file
+        run: elixir render_readme_table.exs --check
+  test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with: *beam
+      - &postgres
+        name: Start the runner's Postgres 16
         run: |
           sudo systemctl start postgresql.service
           sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
-      - run: mix deps.get
-      - if: github.event_name != 'workflow_dispatch'
-        run: |
-          mix format --check-formatted
-          mix compile --warnings-as-errors
-          mix test
-          mix run --no-start render_readme_table.exs --check
-      - if: github.event_name == 'workflow_dispatch'
-        run: |
-          mix run run_experiment.exs
-          mix run --no-start render_readme_table.exs
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - run: mix deps.get --check-locked
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+        if: success() || failure()
+  cell:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with: *beam
+      - *postgres
+      - run: mix deps.get --check-locked
+      - run: mix run run_experiment.exs ${{ matrix.cell }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'results' || 'mix-lock' }}
+          name: cell-${{ matrix.cell }}
+          path: results/cells/*.json
+  results:
+    if: github.event_name == 'workflow_dispatch' && !cancelled()
+    needs: cell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with: *beam
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cell-*
+          merge-multiple: true
+          path: results/cells
+      - run: |
+          elixir merge_results.exs
+          elixir render_readme_table.exs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results
           path: |
-            mix.lock
             results/experiment.json
             README.md

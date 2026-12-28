@@ -4,7 +4,12 @@ defmodule Designs do
   Every function here runs on one node. The experiment calls it on each node.
   """
 
-  @db_options [hostname: "localhost", username: "postgres", password: "postgres", database: "postgres"]
+  @db_options [
+    hostname: "localhost",
+    username: "postgres",
+    password: "postgres",
+    database: "postgres"
+  ]
 
   @doc "Starts the database pool and the two supervisors of a node."
   def start_node do
