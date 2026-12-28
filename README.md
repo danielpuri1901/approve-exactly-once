@@ -1,12 +1,52 @@
 # approve-exactly-once
 
-Work in progress, no results yet.
-
 One human approval arrives.
 16 workers all try to act on it.
 How many times does the action happen?
 
+## Result
+
+A claim in Postgres never fired an approval twice, in any of its six cells of 10,000 approvals.
+With kills it missed the registered target of 1.00 actions per approval.
+It reached 0.8999 with scripted kills, a miss of 0.1001.
+It reached 0.8234 on one node and 0.8192 on split nodes with random-time kills, a miss of 0.1766 and 0.1808.
+The missing actions are lost.
+A claim is at-most-once: when the claim holder dies before the action, no other worker may take it.
+Without kills the claim reached exactly 1.00.
+
+Read then act fired 16.00 times for each approval.
+One `:global` process fired once while the nodes were connected, and twice for every approval while they were split.
+
 <!-- results:start -->
+| design | kills | actions per approval | fired once | fired twice | max | lost | unknown | unknown, had fired | unknown, lost | kills that hit / tried | before / after effect | seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. read then act | none | 16.0000 | 0 | 10000 | 16 | 0 | not recorded | not recorded | not recorded | 0 / 0 | 0 / 0 | 82 |
+| 1. read then act | scripted | 15.9568 | 0 | 10000 | 17 | 0 | not recorded | not recorded | not recorded | 2033 / 2033 | 1001 / 1032 | 95 |
+| 1. read then act | random time | 16.0032 | 0 | 10000 | 17 | 0 | not recorded | not recorded | not recorded | 2030 / 2033 | not recorded | 54 |
+| 2. one process, one node | none | 1.0000 | 10000 | 0 | 1 | 0 | not recorded | not recorded | not recorded | 0 / 0 | 0 / 0 | 44 |
+| 2. one process, one node | scripted | 1.1032 | 8968 | 1032 | 2 | 0 | not recorded | not recorded | not recorded | 2033 / 2033 | 1001 / 1032 | 39 |
+| 2. one process, one node | random time | 1.0133 | 9867 | 133 | 2 | 0 | not recorded | not recorded | not recorded | 1843 / 2033 | not recorded | 41 |
+| 3. one `:global` process, two nodes connected | none | 1.0000 | 10000 | 0 | 1 | 0 | not recorded | not recorded | not recorded | 0 / 0 | 0 / 0 | 329 |
+| 3. one `:global` process, two nodes connected | scripted | 1.1032 | 8968 | 1032 | 2 | 0 | not recorded | not recorded | not recorded | 2033 / 2033 | 1001 / 1032 | 335 |
+| 4. one `:global` process, two nodes split | none | 2.0000 | 0 | 10000 | 2 | 0 | not recorded | not recorded | not recorded | 0 / 0 | 0 / 0 | 35 |
+| 4. one `:global` process, two nodes split | scripted | 2.1032 | 0 | 10000 | 3 | 0 | not recorded | not recorded | not recorded | 2033 / 2033 | 1001 / 1032 | 47 |
+| 5. claim, one node | none | 1.0000 | 10000 | 0 | 1 | 0 | 0 | 0 | 0 | 0 / 0 | 0 / 0 | 35 |
+| 5. claim, one node | scripted | 0.8999 | 8999 | 0 | 1 | 1001 | 2033 | 1032 | 1001 | 2033 / 2033 | 1001 / 1032 | 35 |
+| 5. claim, one node | random time | 0.8234 | 8234 | 0 | 1 | 1766 | 1944 | 178 | 1766 | 2001 / 2033 | not recorded | 39 |
+| 6. claim, two nodes split | none | 1.0000 | 10000 | 0 | 1 | 0 | 0 | 0 | 0 | 0 / 0 | 0 / 0 | 50 |
+| 6. claim, two nodes split | scripted | 0.8999 | 8999 | 0 | 1 | 1001 | 2033 | 1032 | 1001 | 2033 / 2033 | 1001 / 1032 | 61 |
+| 6. claim, two nodes split | random time | 0.8192 | 8192 | 0 | 1 | 1808 | 1964 | 156 | 1808 | 2014 / 2033 | not recorded | 44 |
+
+Row 1 for other action windows, without kills:
+
+| action window (ms) | approvals | actions per approval | fired once | fired twice | max | lost |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 1000 | 15.0930 | 0 | 1000 | 16 | 0 |
+| 1 | 1000 | 15.9960 | 0 | 1000 | 16 | 0 |
+| 5 | 1000 | 16.0000 | 0 | 1000 | 16 | 0 |
+| 20 | 1000 | 16.0000 | 0 | 1000 | 16 | 0 |
+
+Source: [`results/experiment.json`](results/experiment.json), [CI run](https://github.com/danielpuri1901/approve-exactly-once/actions/runs/52266629539), commit `27ffb2e`, seed 20261228, Elixir 1.20.5, OTP 29.2.1, Postgres 16.16 (Ubuntu 16.16-1.pgdg24.04+1), Postgrex 0.23.1.
 <!-- results:end -->
 
 ## By construction and measured
@@ -16,10 +56,17 @@ The run checks them, but a different result there would mean a bug in the harnes
 
 | True by construction | Measured |
 | --- | --- |
-| One process for each approval fires once when nothing is killed. | How often read then act fires twice, for each action window. |
-| A claim never fires twice while the uniqueness constraint holds. | Whether the split gives two live processes with the same `:global` name. |
-| Two split nodes without kills give two effects. | What random-time kills break. |
-| Scripted kills give counts that equal the schedule. | Speed. |
+| One process for each approval fires once when nothing is killed. | Read then act fired 15.09 times at a 0 ms window and 16.00 times at 5 ms and 20 ms. |
+| A claim never fires twice while the uniqueness constraint holds. | After the split, all 10,000 approvals had a live `:global` process on each node. Connected, none did. |
+| Two split nodes without kills give two effects. | Random-time kills made one process fire twice for 133 approvals, against 1,032 with scripted kills. |
+| Scripted kills give counts that equal the schedule. | Random-time kills lost 1,766 claims on one node. 178 more fired but have no done mark. |
+| | Connected `:global` cells took 329 and 335 seconds. The one-node process cells took 39 to 44 seconds. |
+
+The 0 ms window still holds one database write between the read and the record.
+
+A claim whose owner was killed stays in the store, without a done mark.
+The store cannot say whether that action happened.
+In each scripted claim cell, 2,033 claims were unknown: 1,032 had fired and 1,001 were lost.
 
 ## The six rows
 
@@ -69,11 +116,11 @@ Without it, the first message to a disconnected node connects it again, and the 
 
 | Item | Paper | Ours | Gap |
 | --- | --- | --- | --- |
-| Concurrent resumes | LangGraph 1.2.9 on SQLite and live Postgres, k = 2, 3, 4, 8, 16 racers, four arrival delays, 10 repetitions per cell. The share of racers that fired was 1.0 in 36 of 40 cells and never below 0.933. | Read then act with 16 workers, written for this experiment. | We do not run LangGraph. |
+| Concurrent resumes | LangGraph 1.2.9 on SQLite and live Postgres, k = 2, 3, 4, 8, 16 racers, four arrival delays, 10 repetitions per cell. The share of racers that fired was 1.0 in 36 of 40 cells and never below 0.933. | Read then act with 16 workers. The share that fired was 0.943 at 0 ms and 1.0 at 5 ms and 20 ms. | We do not run LangGraph. |
 | Width of the race | The window follows the run time of the gated step (k = 4). | Four action windows from 0 to 20 ms. | Different windows and code. |
-| Repair | A claim with one `INSERT` under a uniqueness constraint. One effect in 10 of 10 runs on each store, with 2 racers. | The same kind of claim with 16 workers and 10,000 approvals. | Our claim is new code, not the paper's library. |
-| Crash after the claim | The paper kills processes in other tests. I found no kill test of this claim. | Scripted and random-time kills. | One killed process per approval, no power loss. |
-| Partition | Stated as unmeasured. | Two BEAM nodes that lose each other and keep Postgres. | No partition between a node and the store. |
+| Repair | A claim with one `INSERT` under a uniqueness constraint. One effect in 10 of 10 runs on each store, with 2 racers. | The same kind of claim with 16 workers. No approval fired twice in six cells of 10,000. | Our claim is new code, not the paper's library. |
+| Crash after the claim | The paper kills processes in other tests. I found no kill test of this claim. | Claim on one node: 1,001 lost with scripted kills and 1,766 with random-time kills. | One kill per approval, and none during the claim itself. |
+| Partition | Stated as unmeasured. | Two BEAM nodes that lose each other and keep Postgres. The claim fired no approval twice. | No partition between a node and the store. |
 
 ## What Elixir made easier
 
@@ -97,6 +144,7 @@ It does not give saved state or exactly-once actions.
 A restarted `GenServer` starts empty and does not know that it acted.
 `:global` allows one name among connected nodes only.
 After a split, each side can register the same name.
+Keeping one name over two nodes also cost time: the connected cells were the slowest by far.
 
 ## Limits
 
@@ -104,6 +152,12 @@ After a split, each side can register the same name.
 - Both nodes run on one machine, and the split is a disconnect of Erlang distribution.
 - No Postgres crash, power loss or lost disk write.
 - The kill share of 20% is a choice, not a measured crash rate.
+- Each scheduled approval is killed once. A restarted worker is not killed again.
+- Kills target only the process that performs the action, after it has the claim. No kill lands during the claim itself.
+- A scripted kill is the performer calling `Process.exit(self(), :kill)`. A random-time kill comes from another process.
+- The longest random delay is measured in each cell, from 6.0 to 7.0 ms. The same approvals are killed in every row, but not at the same microsecond.
+- Rows 3 and 4 have no random-time kills.
+- Each cell ran on its own GitHub runner. Runners can differ, so compare seconds roughly.
 
 ## Related projects
 
