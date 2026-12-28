@@ -34,6 +34,10 @@ jobs:
         with: *beam
       - name: README table matches the result file
         run: elixir render_readme_table.exs --check
+      - name: The same check must catch a changed number
+        run: |
+          sed -i '0,/8999/s/8999/9000/' results/experiment.json
+          ! elixir render_readme_table.exs --check
   test:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
