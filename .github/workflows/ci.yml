@@ -1,0 +1,42 @@
+name: ci
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+jobs:
+  run:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'full experiment' || 'test' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 45 || 10 }}
+    env:
+      # Without this a message to a disconnected node would reconnect it.
+      ERL_AFLAGS: "-kernel dist_auto_connect never"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: "29.2.1"
+          elixir-version: "1.20.5"
+          version-type: strict
+      - name: Start the runner's Postgres 16
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
+      - run: mix deps.get
+      - if: github.event_name != 'workflow_dispatch'
+        run: |
+          mix format --check-formatted
+          mix compile --warnings-as-errors
+          mix test
+          mix run --no-start render_readme_table.exs --check
+      - if: github.event_name == 'workflow_dispatch'
+        run: mix run run_experiment.exs
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event_name == 'workflow_dispatch' && 'results' || 'mix-lock' }}
+          path: ${{ github.event_name == 'workflow_dispatch' && 'results/experiment.json' || 'mix.lock' }}
