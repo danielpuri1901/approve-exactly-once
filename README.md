@@ -1,5 +1,32 @@
 # approve-exactly-once
 
+**One approval, 16 workers, and some of them crash. Does the action happen exactly once?**
+
+A person approves something, for example a payment.
+16 programs see the approval at the same time.
+The payment should happen once, not twice and not never.
+This project tries that with 10,000 approvals, and it crashes the worker in about 2,000 of them.
+
+**Result:** no design got it right when workers crashed.
+
+| Design | What goes wrong |
+|---|---|
+| Each worker checks first, then acts | the action happens 16 times |
+| One process does the work and restarts after a crash | 133 to 1,032 actions happen twice |
+| Workers first claim the approval in a database | nothing happens twice, but 1,001 to 1,808 actions never happen |
+
+What helps is a tool that remembers an ID for each action.
+[act-once-gate](https://github.com/danielpuri1901/act-once-gate) tests that.
+
+**Why Elixir:** Elixir runs on the machinery of Erlang, a language made for telephone networks that must not stop.
+It restarts crashed programs by itself.
+This test shows that a restart alone does not make an action happen once.
+
+**Limit:** the action is a fake, and everything runs on one machine.
+
+<details>
+<summary>How to run it, all numbers, and how it was tested</summary>
+
 One human approval arrives.
 16 workers all try to act on it.
 How many times does the action happen?
@@ -196,3 +223,5 @@ These four words are the same here and in [act-once-gate](https://github.com/dan
 - **fired twice** (`fired_twice`): the effect ledger holds two or more effects. The maximum is next to it.
 - **lost** (`lost`): the effect ledger holds zero effects at the end, and nothing will try again.
 - **unknown** (`unknown`): the system's own records cannot say whether the action happened. This is about what the system knows, not about the truth, so it overlaps with the three words above.
+
+</details>
