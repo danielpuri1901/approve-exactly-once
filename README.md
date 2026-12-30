@@ -1,28 +1,20 @@
 # approve-exactly-once
 
-**One approval, 16 workers, and some of them crash. Does the action happen exactly once?**
+**Exactly-once test for human-in-the-loop approvals (Elixir)**
 
-A person approves something, for example a payment.
-16 programs see the approval at the same time.
-The payment should happen once, not twice and not never.
-This project tries that with 10,000 approvals, and it crashes the worker in about 2,000 of them.
+A person approves an agent's action once, and 16 workers see the approval at the same time.
+The action must run exactly once, even when a worker crashes.
+This project tests which design comes closest.
+Elixir runs on the virtual machine of Erlang, a language made for telephone networks, and its supervisors restart crashed processes.
 
-**Result:** no design got it right when workers crashed.
+I ran 10,000 approvals per design and killed the worker in about 2,000 of them.
 
-| Design | What goes wrong |
-|---|---|
-| Each worker checks first, then acts | the action happens 16 times |
-| One process does the work and restarts after a crash | 133 to 1,032 actions happen twice |
-| Workers first claim the approval in a database | nothing happens twice, but 1,001 to 1,808 actions never happen |
+- **Check, then act:** this is a race condition. The action ran 16 times per approval.
+- **One supervised process:** this is at-least-once. Up to 1,032 actions ran twice.
+- **Atomic claim in Postgres:** this is at-most-once. No action ran twice, but up to 1,808 never ran.
 
-What helps is a tool that remembers an ID for each action.
-[act-once-gate](https://github.com/danielpuri1901/act-once-gate) tests that.
-
-**Why Elixir:** Elixir runs on the machinery of Erlang, a language made for telephone networks that must not stop.
-It restarts crashed programs by itself.
-This test shows that a restart alone does not make an action happen once.
-
-**Limit:** the action is a fake, and everything runs on one machine.
+No design was exactly-once.
+That needs an idempotency key, which I test in [act-once-gate](https://github.com/danielpuri1901/act-once-gate).
 
 <details>
 <summary>How to run it, all numbers, and how it was tested</summary>
